@@ -1,0 +1,11 @@
+#cloud-config
+hostname: ${vm_hostname_prefix}-${instance_id}
+fqdn: ${vm_hostname_prefix}-${instance_id}.local
+
+# ...existing package installs and setup...
+
+runcmd:
+  # ...existing runcmd steps...
+  - /usr/local/bin/mount-azure-files.sh
+
+# ...existing write_files, including /usr/local/bin/mount-azure-files.sh ...

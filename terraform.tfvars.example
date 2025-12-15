@@ -1,0 +1,87 @@
+# Copy this file to terraform.tfvars and update with your values
+# cp terraform.tfvars.example terraform.tfvars
+
+# General Configuration
+environment     = "dev"
+resource_prefix = "cloudide"
+location        = "japaneast"  # Japan East region
+
+common_tags = {
+  Environment = "dev"
+  ManagedBy   = "Terraform"
+  Project     = "Cloud-IDE"
+  Service     = "Development-Environment"
+  Owner       = "Infrastructure-Team"
+  CostCenter  = "Engineering"
+}
+
+# Network Configuration
+hub_vnet_address_space = ["10.0.0.0/16"]
+dev_vnet_address_space = ["10.1.0.0/16"]
+
+hub_bastion_subnet_prefix   = "10.0.1.0/26"
+hub_firewall_subnet_prefix  = "10.0.2.0/26"
+dev_compute_subnet_prefix   = "10.1.1.0/24"
+dev_endpoints_subnet_prefix = "10.1.2.0/24"
+
+# Security Configuration - Option 2: Advanced Security (¥25,360/month total)
+enable_bastion  = true   # Azure Bastion for secure browser-based access (¥6,000/month)
+enable_firewall = true   # Azure Firewall for network filtering (¥1,500/month)
+
+# Allowed source IPs for SSH access (update with your office/VPN IPs)
+allowed_ssh_source_ips = [
+  "0.0.0.0/0"  # WARNING: This allows all IPs. Restrict in production!
+  # "203.0.113.0/24",  # Example: Your office network
+  # "198.51.100.50/32" # Example: Your VPN exit IP
+]
+
+# Compute Configuration
+dev_vm_count = 1  # Start with 1, scale up as needed (1-10)
+
+# VM Size Options (Cost-Optimized):
+# - Standard_B4ms     (4 vCPU, 16 GB RAM) - RECOMMENDED: Burstable, perfect for 9-7 usage
+# - Standard_D4as_v5  (4 vCPU, 16 GB RAM) - Better sustained performance
+# - Standard_D8as_v5  (8 vCPU, 32 GB RAM) - Heavy workloads
+dev_vm_size = "Standard_B4ms"
+
+# OS Options: "ubuntu" or "rhel"
+dev_vm_os_type = "ubuntu"  # Ubuntu 22.04 LTS
+
+vm_admin_username = "azureuser"
+
+# SSH Public Keys - Add your team's SSH public keys here
+ssh_public_keys = [
+  # "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC... user1@hostname",
+  # "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQD... user2@hostname",
+]
+
+# Auto-shutdown configuration (saves costs)
+enable_auto_shutdown   = true
+auto_shutdown_time     = "1900"  # 7:00 PM in 24-hour format
+auto_shutdown_timezone = "Tokyo Standard Time"
+# Other timezone examples:
+# - "Eastern Standard Time"
+# - "Pacific Standard Time"
+# - "Central Standard Time"
+# - "UTC"
+# - "GMT Standard Time"
+
+# Storage Configuration (Cost-Optimized)
+storage_account_tier             = "Standard"  # Standard for cost savings (was Premium)
+storage_account_replication_type = "LRS"       # LRS for cost savings (was ZRS)
+
+file_share_quota_gb  = 256   # 256 GB - sufficient for 5 users
+enable_storage_backup = true  # Keep backups enabled for data protection
+
+# Identity Configuration
+dev_users_group_name  = "sg-dev-environment-users"
+dev_admins_group_name = "sg-dev-environment-admins"
+
+# Security Configuration - Option 2: Advanced Security
+enable_defender_for_servers = true   # Microsoft Defender for threat detection (¥2,000/month)
+enable_sentinel            = true    # Microsoft Sentinel SIEM (¥5,000/month)
+
+log_retention_days = 180  # Extended retention for compliance (¥500/month additional)
+
+# Total Security Cost: ¥15,000/month
+# Total Monthly Cost: ¥25,360/month (90% under ¥250,000 budget!)

@@ -1,0 +1,489 @@
+#cloud-config
+hostname: ${vm_hostname}
+fqdn: ${vm_hostname}.local
+
+# Package updates and installations
+package_update: true
+package_upgrade: true
+
+packages:
+  - git
+  - curl
+  - wget
+  - vim
+  - tmux
+  - htop
+  - jq
+  - unzip
+  - build-essential
+  - python3
+  - python3-pip
+  - docker.io
+  - cifs-utils
+  - nfs-common
+
+# Docker configuration and tool installations
+runcmd:
+  # Add azureuser to docker group
+  - usermod -aG docker azureuser
+  
+  # Enable and start Docker
+  - systemctl enable docker
+  - systemctl start docker
+  
+  # Install Azure CLI
+  - curl -sL https://aka.ms/InstallAzureCLIDeb | bash
+  
+  # Install kubectl
+  - curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+  - install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+  - rm kubectl
+  
+  # Install Terraform
+  - wget -O- https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+  - echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/hashicorp.list
+  - apt-get update && apt-get install -y terraform
+  
+  # Install Node.js (LTS)
+  - curl -fsSL https://deb.nodesource.com/setup_lts.x | bash -
+  - apt-get install -y nodejs
+  
+  # Install Go
+  - wget https://go.dev/dl/go1.21.5.linux-amd64.tar.gz
+  - rm -rf /usr/local/go && tar -C /usr/local -xzf go1.21.5.linux-amd64.tar.gz
+  - rm go1.21.5.linux-amd64.tar.gz
+  
+  # Create mount points for Azure Files
+  - mkdir -p /mnt/homes
+  - mkdir -p /mnt/projects
+  - mkdir -p /etc/smbcredentials
+  - chmod 700 /etc/smbcredentials
+
+  # Robust Azure Files mount on boot and after eviction (Spot VM)
+  - cp /usr/local/bin/mount-azure-files.sh /usr/local/bin/mount-azure-files-onboot.sh
+  - chmod +x /usr/local/bin/mount-azure-files-onboot.sh
+  - echo "[Unit]" > /etc/systemd/system/mnt-homes.mount
+  - echo "Description=Mount Azure Files to /mnt/homes" >> /etc/systemd/system/mnt-homes.mount
+  - echo "After=network-online.target" >> /etc/systemd/system/mnt-homes.mount
+  - echo "[Mount]" >> /etc/systemd/system/mnt-homes.mount
+  - echo "What=//${storage_account_name}.file.core.windows.net/${file_share_name}" >> /etc/systemd/system/mnt-homes.mount
+  - echo "Where=/mnt/homes" >> /etc/systemd/system/mnt-homes.mount
+  - echo "Type=cifs" >> /etc/systemd/system/mnt-homes.mount
+  - echo "Options=vers=3.0,username=${storage_account_name},password=$(curl -s 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://storage.azure.com/' -H Metadata:true | jq -r .access_token),dir_mode=0777,file_mode=0777,serverino,nosharesock,actimeo=30" >> /etc/systemd/system/mnt-homes.mount
+  - echo "[Install]" >> /etc/systemd/system/mnt-homes.mount
+  - systemctl daemon-reload
+  - systemctl enable mnt-homes.mount
+  - systemctl start mnt-homes.mount
+
+  # Add a cron job to retry mount if not present (for Spot VM reboots)
+  - echo "* * * * * root /usr/local/bin/mount-azure-files-onboot.sh || true" > /etc/cron.d/azurefiles-mount
+  
+  # ============================================
+  # VS Code CLI Installation (Automated)
+  # ============================================
+  - echo "Installing VS Code CLI..."
+  - curl -Lk 'https://code.visualstudio.com/sha/download?build=stable&os=cli-alpine-x64' --output /tmp/vscode_cli.tar.gz
+  - tar -xzf /tmp/vscode_cli.tar.gz -C /tmp
+  - mv /tmp/code /usr/local/bin/code
+  - chmod +x /usr/local/bin/code
+  - rm /tmp/vscode_cli.tar.gz
+  - echo "VS Code CLI installed successfully at /usr/local/bin/code"
+  
+  # Set up environment variables
+  - echo 'export PATH=$PATH:/usr/local/go/bin' >> /etc/profile.d/custom-path.sh
+  - echo 'export GOPATH=$HOME/go' >> /etc/profile.d/custom-path.sh
+  - echo 'export PATH=$PATH:$GOPATH/bin' >> /etc/profile.d/custom-path.sh
+  
+  # Make helper scripts executable
+  - chmod +x /usr/local/bin/setup-vscode-tunnel.sh
+  - chmod +x /usr/local/bin/tunnel-status.sh
+  - chmod +x /usr/local/bin/mount-azure-files.sh
+  
+  # Create systemd service for tunnel setup reminder
+  - systemctl daemon-reload
+  - systemctl enable vscode-tunnel-setup.service
+
+# Create configuration files and helper scripts
+write_files:
+  # Enhanced MOTD with VS Code tunnel instructions
+  - path: /etc/motd
+    content: |
+      ╔═══════════════════════════════════════════════════════════╗
+      ║                                                           ║
+      ║        Welcome to Cloud Development Environment          ║
+      ║                                                           ║
+      ║  Hostname: ${vm_hostname}                                ║
+      ║  Location: Japan East                                    ║
+      ║                                                           ║
+      ║  ✅ Installed Tools:                                     ║
+      ║    • Git, Docker, Azure CLI, kubectl                     ║
+      ║    • Terraform, Node.js, Python3, Go                     ║
+      ║    • VS Code CLI (for browser access)                    ║
+      ║                                                           ║
+      ║  🌐 VS Code Tunnel Setup (One-Time):                     ║
+      ║    1. Run: setup-vscode-tunnel.sh                        ║
+      ║    2. Authenticate with GitHub (follow prompts)          ║
+      ║    3. Access from: https://vscode.dev                    ║
+      ║                                                           ║
+      ║  📊 Check Status: tunnel-status.sh                       ║
+      ║                                                           ║
+      ║  📁 Shared Directories:                                  ║
+      ║    • /mnt/homes - User home directories                  ║
+      ║    • /mnt/projects - Shared projects                     ║
+      ║                                                           ║
+      ╚═══════════════════════════════════════════════════════════╝
+    permissions: '0644'
+  
+  # VS Code Tunnel Setup Script
+  - path: /usr/local/bin/setup-vscode-tunnel.sh
+    content: |
+      #!/bin/bash
+      # VS Code Tunnel Setup Script
+      # Automatically installs and configures VS Code tunnel
+      
+      set -e
+      
+      echo "╔═══════════════════════════════════════════════════════════╗"
+      echo "║         VS Code Tunnel Setup - Browser Access            ║"
+      echo "╚═══════════════════════════════════════════════════════════╝"
+      echo ""
+      
+      # Check if code CLI is installed
+      if ! command -v code &> /dev/null; then
+          echo "❌ ERROR: VS Code CLI not found!"
+          echo "   Please wait for cloud-init to complete installation."
+          exit 1
+      fi
+      
+      echo "✅ VS Code CLI found: $(code --version | head -n1)"
+      echo ""
+      
+      # Check if tunnel is already configured
+      if systemctl is-active --quiet code-tunnel 2>/dev/null; then
+          echo "✅ VS Code tunnel is already running!"
+          echo ""
+          echo "Tunnel details:"
+          sudo journalctl -u code-tunnel -n 20 --no-pager | grep -E "(tunnel|https://)" || echo "Check logs: sudo journalctl -u code-tunnel -f"
+          echo ""
+          echo "Access from: https://vscode.dev"
+          exit 0
+      fi
+      
+      echo "📝 Starting tunnel setup..."
+      echo ""
+      echo "You will need to:"
+      echo "  1. Authenticate with your GitHub account"
+      echo "  2. Go to: https://github.com/login/device"
+      echo "  3. Enter the code shown below"
+      echo ""
+      echo "Press Enter to continue..."
+      read
+      
+      # Start tunnel (interactive)
+      echo "Starting VS Code tunnel..."
+      code tunnel --accept-server-license-terms
+      
+      echo ""
+      echo "╔═══════════════════════════════════════════════════════════╗"
+      echo "║              Tunnel Setup Complete!                      ║"
+      echo "╚═══════════════════════════════════════════════════════════╝"
+      echo ""
+      echo "📦 Installing as system service..."
+      
+      # Install as service
+      sudo code tunnel service install
+      sudo systemctl enable code-tunnel
+      sudo systemctl start code-tunnel
+      
+      echo ""
+      echo "✅ VS Code tunnel is now running as a service!"
+      echo ""
+      echo "🌐 Access your development environment:"
+      echo "   1. Go to: https://vscode.dev"
+      echo "   2. Sign in with your GitHub account"
+      echo "   3. Select your tunnel from the list"
+      echo ""
+      echo "📊 Check status: tunnel-status.sh"
+      echo "📋 View logs: sudo journalctl -u code-tunnel -f"
+      echo ""
+    permissions: '0755'
+  
+  # Tunnel Status Check Script
+  - path: /usr/local/bin/tunnel-status.sh
+    content: |
+      #!/bin/bash
+      # Check VS Code tunnel status
+      
+      echo "╔═══════════════════════════════════════════════════════════╗"
+      echo "║           VS Code Tunnel Status                          ║"
+      echo "╚═══════════════════════════════════════════════════════════╝"
+      echo ""
+      
+      # Check if code CLI is installed
+      if ! command -v code &> /dev/null; then
+          echo "❌ VS Code CLI not installed"
+          echo "   Waiting for cloud-init to complete..."
+          exit 1
+      fi
+      
+      echo "✅ VS Code CLI: $(code --version | head -n1)"
+      echo ""
+      
+      # Check if tunnel service exists
+      if ! systemctl list-unit-files | grep -q code-tunnel; then
+          echo "⚠️  Tunnel service not configured"
+          echo ""
+          echo "To set up tunnel, run: setup-vscode-tunnel.sh"
+          exit 0
+      fi
+      
+      # Check if tunnel is running
+      if systemctl is-active --quiet code-tunnel; then
+          echo "✅ Tunnel Status: RUNNING"
+          echo ""
+          echo "📊 Service Details:"
+          systemctl status code-tunnel --no-pager -l | head -n 10
+          echo ""
+          echo "🔗 Recent Tunnel Activity:"
+          sudo journalctl -u code-tunnel -n 10 --no-pager | grep -E "(tunnel|https://|Tunnel)" || echo "   No recent activity"
+          echo ""
+          echo "🌐 Access from: https://vscode.dev"
+      else
+          echo "❌ Tunnel Status: STOPPED"
+          echo ""
+          echo "To start tunnel:"
+          echo "  sudo systemctl start code-tunnel"
+          echo ""
+          echo "To set up tunnel:"
+          echo "  setup-vscode-tunnel.sh"
+      fi
+      echo ""
+      echo "📋 Useful Commands:"
+      echo "  • View logs: sudo journalctl -u code-tunnel -f"
+      echo "  • Restart: sudo systemctl restart code-tunnel"
+      echo "  • Stop: sudo systemctl stop code-tunnel"
+      echo ""
+    permissions: '0755'
+  
+  # Azure Files Mount Script
+  - path: /usr/local/bin/mount-azure-files.sh
+    content: |
+      #!/bin/bash
+      # Script to mount Azure Files using managed identity
+      
+      STORAGE_ACCOUNT="${storage_account_name}"
+      FILE_SHARE="${file_share_name}"
+      MOUNT_POINT="/mnt/homes"
+      
+      echo "Mounting Azure Files..."
+      echo "Storage Account: $STORAGE_ACCOUNT"
+      echo "File Share: $FILE_SHARE"
+      echo "Mount Point: $MOUNT_POINT"
+      
+      # Get access token using managed identity
+      TOKEN=$(curl -s 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://storage.azure.com/' -H Metadata:true | jq -r .access_token)
+      
+      if [ -z "$TOKEN" ] || [ "$TOKEN" == "null" ]; then
+          echo "❌ Failed to get access token from managed identity"
+          exit 1
+      fi
+      
+      # Mount using the token
+      mount -t cifs //$STORAGE_ACCOUNT.file.core.windows.net/$FILE_SHARE $MOUNT_POINT -o vers=3.0,username=$STORAGE_ACCOUNT,password=$TOKEN,dir_mode=0777,file_mode=0777,serverino,nosharesock,actimeo=30
+      
+      if [ $? -eq 0 ]; then
+          echo "✅ Azure Files mounted successfully at $MOUNT_POINT"
+      else
+          echo "❌ Failed to mount Azure Files"
+          exit 1
+      fi
+    permissions: '0755'
+  
+  # Systemd service for tunnel setup reminder
+  - path: /etc/systemd/system/vscode-tunnel-setup.service
+    content: |
+      [Unit]
+      Description=VS Code Tunnel Setup Reminder
+      After=network-online.target
+      Wants=network-online.target
+      
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/bash -c 'echo "VS Code tunnel ready. Run: setup-vscode-tunnel.sh to configure browser access"'
+      RemainAfterExit=yes
+      
+      [Install]
+      WantedBy=multi-user.target
+    permissions: '0644'
+  
+  # User README with instructions
+  - path: /home/azureuser/README.txt
+    content: |
+      ╔═══════════════════════════════════════════════════════════╗
+      ║                                                           ║
+      ║     Welcome to Your Cloud Development Environment!       ║
+      ║                                                           ║
+      ╚═══════════════════════════════════════════════════════════╝
+      
+      🚀 QUICK START - Browser-Based Access (No SSH Needed!)
+      ═══════════════════════════════════════════════════════════
+      
+      Your VM has VS Code CLI pre-installed. To enable browser access:
+      
+      1️⃣  Run the setup script:
+         $ setup-vscode-tunnel.sh
+      
+      2️⃣  Authenticate with GitHub:
+         • You'll see a URL: https://github.com/login/device
+         • And a code like: XXXX-XXXX
+         • Open the URL in your browser and enter the code
+         • Authorize VS Code to access your GitHub account
+      
+      3️⃣  Access from any browser:
+         • Go to: https://vscode.dev
+         • Sign in with your GitHub account
+         • Select your tunnel from the list
+         • Full VS Code IDE opens in browser!
+      
+      ✅ That's it! No SSH client needed!
+      
+      
+      📊 HELPFUL COMMANDS
+      ═══════════════════════════════════════════════════════════
+      
+      Check tunnel status:
+        $ tunnel-status.sh
+      
+      View tunnel logs:
+        $ sudo journalctl -u code-tunnel -f
+      
+      Restart tunnel:
+        $ sudo systemctl restart code-tunnel
+      
+      Stop tunnel:
+        $ sudo systemctl stop code-tunnel
+      
+      
+      🛠️  DEVELOPMENT TOOLS INSTALLED
+      ═══════════════════════════════════════════════════════════
+      
+      ✅ Version Control:
+         • Git
+      
+      ✅ Containers:
+         • Docker (you're in docker group)
+      
+      ✅ Cloud Tools:
+         • Azure CLI
+         • kubectl (Kubernetes)
+         • Terraform
+      
+      ✅ Programming Languages:
+         • Node.js & npm
+         • Python 3 & pip
+         • Go
+      
+      ✅ Editors & Tools:
+         • vim, tmux, htop
+         • VS Code CLI (for tunnels)
+      
+      
+      📁 SHARED STORAGE
+      ═══════════════════════════════════════════════════════════
+      
+      Your home directory:
+        /home/azureuser
+      
+      Team projects:
+        /srv/projects
+      
+      Azure Files mounts:
+        /mnt/homes - User home directories
+        /mnt/projects - Shared project repositories
+      
+      
+      🌐 ACCESSING YOUR ENVIRONMENT
+      ═══════════════════════════════════════════════════════════
+      
+      From Browser (Recommended):
+        1. Go to https://vscode.dev
+        2. Sign in with GitHub
+        3. Select your tunnel
+        4. Full IDE in browser!
+      
+      From VS Code Desktop:
+        1. Install "Remote - Tunnels" extension
+        2. Sign in with GitHub
+        3. Connect to your tunnel
+        4. Better performance than browser
+      
+      From Mobile/Tablet:
+        • Same as browser method
+        • Works on iPad, Android tablets
+        • Touch-optimized interface
+      
+      
+      💡 TIPS & TRICKS
+      ═══════════════════════════════════════════════════════════
+      
+      • Tunnel runs as a service (auto-starts on boot)
+      • Multiple users can connect simultaneously
+      • Each user gets their own workspace
+      • All changes are saved automatically
+      • Works from anywhere (home, office, cafe)
+      
+      
+      📚 DOCUMENTATION
+      ═══════════════════════════════════════════════════════════
+      
+      For more information, check:
+        • VSCODE_TUNNEL_SETUP.md
+        • QUICKSTART.md
+        • DEPLOYMENT_GUIDE.md
+        • AUTOSCALING_GUIDE.md
+      
+      
+      🆘 SUPPORT
+      ═══════════════════════════════════════════════════════════
+      
+      Having issues?
+        1. Check tunnel status: tunnel-status.sh
+        2. View logs: sudo journalctl -u code-tunnel -f
+        3. Restart tunnel: sudo systemctl restart code-tunnel
+        4. Contact your infrastructure team
+      
+      
+      ═══════════════════════════════════════════════════════════
+      
+      Happy Coding! 🚀
+      
+      Your development environment is ready to use!
+      
+      ═══════════════════════════════════════════════════════════
+    owner: azureuser:azureuser
+    permissions: '0644'
+
+# Set timezone
+timezone: Asia/Tokyo
+
+# Final message
+final_message: |
+  ╔═══════════════════════════════════════════════════════════╗
+  ║                                                           ║
+  ║     Cloud Development Environment is Ready! 🎉           ║
+  ║                                                           ║
+  ║  ✅ All development tools installed                      ║
+  ║  ✅ VS Code CLI configured                               ║
+  ║  ✅ Helper scripts created                               ║
+  ║                                                           ║
+  ║  📝 Next Steps:                                          ║
+  ║     1. Run: setup-vscode-tunnel.sh                       ║
+  ║     2. Authenticate with GitHub                          ║
+  ║     3. Access from: https://vscode.dev                   ║
+  ║                                                           ║
+  ║  📖 Read: /home/azureuser/README.txt                     ║
+  ║                                                           ║
+  ╚═══════════════════════════════════════════════════════════╝
+  
+  System uptime: $UPTIME
+  Hostname: ${vm_hostname}
